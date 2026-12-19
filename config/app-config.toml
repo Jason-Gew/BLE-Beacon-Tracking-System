@@ -1,0 +1,59 @@
+# Relative paths resolve against the application root (parent of config/).
+[client]
+gateway_id = "gateway-001"
+site_id = "test-region"
+
+[bluetooth]
+source = "ble" # simulated or ble
+mode = "auto" # auto or command
+window_seconds = 5
+ema_alpha = 0.3
+enter_rssi = -70
+exit_rssi = -78
+enter_windows = 2
+exit_timeout_seconds = 20
+
+[logging]
+level = "INFO"
+scan_top_n = 20 # 0 keeps counts only, without UUIDs
+directory = "logs"
+format = "json"
+console_enabled = true
+file_enabled = true
+rotation = "midnight"
+retention_days = 7
+cleanup_interval_hours = 24
+max_file_size_mb = 50
+timezone = "UTC"
+
+[database]
+path = "database/ble_tracker.db"
+event_retention_days = 30
+outbox_retention_days = 7
+
+[mqtt]
+# Public EMQX test broker. Other subscribers can read and publish these topics.
+profile = "public"
+broker = "broker.emqx.io"
+port = 8883
+protocol = 5
+keep_alive = 60
+connection_timeout = 15
+reconnect_min_seconds = 1
+reconnect_max_seconds = 120
+command_timeout_seconds = 600 # 30-600. Commands older than this UTC window are rejected.
+
+[mqtt.tls]
+enabled = true
+version = "TLSv1.3"
+ca_file = "config/broker.emqx.io-ca.crt"
+client_cert_file = ""
+client_key_file = ""
+
+[mqtt.auth]
+mode = "none"
+username_env = "MQTT_USERNAME"
+password_env = "MQTT_PASSWORD"
+
+[mqtt.topics]
+prefix = "ble/v3"
