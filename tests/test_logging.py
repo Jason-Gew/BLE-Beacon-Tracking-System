@@ -7,7 +7,17 @@ from uuid import UUID
 from ble_tracker.bluetooth import Sample, Window
 from ble_tracker.config import Logging
 from ble_tracker.context import get_trace_id, trace_id_context
-from ble_tracker.logging import DailyFiles, LogService
+from ble_tracker.logging import DailyFiles, LogService, startup_banner
+
+
+def test_startup_banner_prints_version():
+    banner = startup_banner("3.0.1", "gateway-001", "test-region", "ble", "public")
+    lines = banner.splitlines()
+    assert lines[0] == lines[3] == "+" + "-" * 69 + "+"
+    assert lines[1].startswith("+") and lines[1].endswith("+") and "BLE Beacon Tracking System" in lines[1]
+    assert "Version 3.0.1" in lines[2]
+    assert lines[4] == "Gateway=gateway-001 | site=test-region | source=ble | profile=public"
+    assert all(len(line) == 71 for line in lines[:4])
 
 
 def test_terminal_timestamp_matches_utc_json(tmp_path, capsys):

@@ -31,7 +31,8 @@ def test_cli(tmp_path, monkeypatch, capsys):
     assert invoke("--once", "--offline") == 0
     captured = capsys.readouterr()
     result = json.loads(captured.out)
-    assert "BLE Beacon Tracking System v3.0.0" in captured.err
+    assert "BLE Beacon Tracking System" in captured.err
+    assert "Version 3.0.1" in captured.err
     assert "MQTT disabled (--once)" in captured.err
     assert "PUBLISH disabled | topic=ble/v3/test-region/gw-001/telemetry" in captured.err
     assert "SUBSCRIBE disabled | topic=ble/v3/test-region/gw-001/commands" in captured.err

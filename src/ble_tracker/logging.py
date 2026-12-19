@@ -20,6 +20,27 @@ _SECRET = re.compile(r"""(?ix)
     password | passwd | token | secret | authorization | bearer\s | api[_-]?key |
     private[ _-]?key | -----BEGIN | ://[^/\s]+:[^/\s]+@
 """)
+_BANNER_WIDTH = 71
+
+
+def startup_banner(version: str, gateway_id: str, site_id: str, source: str, profile: str) -> str:
+    inner = _BANNER_WIDTH - 2
+
+    def row(text: str) -> str:
+        return "+" + text.center(inner) + "+"
+
+    edge = "+" + "-" * inner + "+"
+    return "\n".join(
+        (
+            edge,
+            row("BLE Beacon Tracking System"),
+            row(f"Version {version}"),
+            edge,
+            f"Gateway={gateway_id} | site={site_id} | source={source} | profile={profile}",
+        )
+    )
+
+
 _FIELDS = (
     "event",
     "device_count",
@@ -78,8 +99,13 @@ class ConsoleFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
         message = super().format(record)
         if getattr(record, "event", None) == "gateway.starting":
-            border = "=" * 72
-            return f"{border}\n{record.getMessage()}\n{border}"
+            return startup_banner(
+                str(getattr(record, "version", "")),
+                str(getattr(record, "gateway_id", "")),
+                str(getattr(record, "site_id", "")),
+                str(getattr(record, "source", "")),
+                str(getattr(record, "profile", "")),
+            )
         top = getattr(record, "top_beacons", None)
         if not top:
             return message
