@@ -256,7 +256,7 @@ async def run(config: Config, logs: LogService, *, once: bool, offline: bool, mi
     simulated = config.source == "simulated"
     release = version("ble-beacon-tracking-system")
     log.info(
-        "BLE Beacon Tracking System v%s\nGateway=%s | site=%s | source=%s | profile=%s",
+        "BLE Beacon Tracking System v%s | Gateway=%s | site=%s | source=%s | profile=%s",
         release,
         config.client.gateway_id,
         config.client.site_id,
