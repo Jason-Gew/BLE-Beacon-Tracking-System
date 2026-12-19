@@ -1,0 +1,56 @@
+[project]
+name = "ble-beacon-tracking-system"
+version = "3.0.0"
+requires-python = ">=3.14,<3.15"
+description = "Bluetooth Low Energy Beacon Tracking Client"
+readme = "README.md"
+license-files = ["LICENSE"]
+
+dependencies = [
+    "bleak>=3.1.0,<4",
+    "paho-mqtt>=2.2.0,<3",
+    "psutil>=7.2.2,<8",
+    "sqlalchemy>=2.1.10,<3",
+    "alembic>=1.20.1,<2",
+]
+
+[project.scripts]
+ble-tracker = "ble_tracker.application:main"
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "pytest-asyncio",
+    "pytest-cov",
+    "ruff",
+    "pyright",
+]
+
+[[tool.uv.index]]
+name = "aliyun"
+url = "https://mirrors.aliyun.com/pypi/simple/"
+default = true
+
+[tool.ruff]
+target-version = "py314"
+line-length = 120
+
+[tool.pyright]
+pythonVersion = "3.14"
+typeCheckingMode = "standard"
+include = ["src", "tests", "tools"]
+venvPath = "."
+venv = ".venv"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "ble_tracker"
+source-include = ["config/app-config.toml", "config/broker.emqx.io-ca.crt", "config/private.example.toml", "tests/*.py", "tools/soak.py", "deploy/emqx/acl.conf", "deploy/emqx/gateway.conf.example", "uv.lock"]

@@ -1,0 +1,27 @@
+# Copy to config/private.local.toml. Provision keys outside source control.
+[client]
+gateway_id = "gw-001"
+site_id = "sh-office"
+
+[bluetooth]
+source = "ble"
+mode = "auto"
+window_seconds = 5
+
+[mqtt]
+profile = "private"
+broker = "mqtt.example.invalid"
+port = 8883
+protocol = 5
+
+[mqtt.tls]
+enabled = true
+version = "TLSv1.3"
+ca_file = "config/private/server-ca.crt"
+client_cert_file = "config/private/gateway.crt"
+client_key_file = "config/private/gateway.key"
+
+[mqtt.auth]
+mode = "mtls"
+username_env = "MQTT_USERNAME"
+password_env = "MQTT_PASSWORD"

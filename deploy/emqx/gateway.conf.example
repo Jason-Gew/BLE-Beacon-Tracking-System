@@ -1,0 +1,28 @@
+# Merge into the config of a dedicated private EMQX 6 deployment.
+# Replace all paths with actual paths inside the broker.
+listeners.tcp.default.enable = false
+listeners.ws.default.enable = false
+listeners.wss.default.enable = false
+listeners.ssl.default {
+  bind = "0.0.0.0:8883"
+  ssl_options {
+    versions = ["tlsv1.3"]
+    certfile = "etc/certs/server-chain.pem"
+    keyfile = "etc/certs/server.key"
+    cacertfile = "etc/certs/client-ca.crt"
+    verify = verify_peer
+    fail_if_no_peer_cert = true
+  }
+}
+
+mqtt {
+  peer_cert_as_username = "cn"
+  peer_cert_as_clientid = "cn"
+}
+
+authorization {
+  no_match = deny
+  sources = [
+    {type = file, enable = true, path = "etc/acl.conf"}
+  ]
+}
