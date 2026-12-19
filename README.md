@@ -1,6 +1,11 @@
-# BLE Beacon Tracking System 3.0
+# BLE Beacon Tracking System
 
+[![Build](https://github.com/Jason-Gew/BLE-Beacon-Tracking-System/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/Jason-Gew/BLE-Beacon-Tracking-System/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/python-3.14-3776AB?logo=python&logoColor=white)
+[![License](https://img.shields.io/badge/license-Apache--2.0-green)](LICENSE)
+![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Raspberry%20Pi-lightgrey)
 
+English | [简体中文](README.zh.md)
 
 <div style="text-align:right">
     <span style="float:right">
@@ -8,52 +13,57 @@
     </span>
 </div>
 
+<br/>
 
-适用于 Windows 11 x64、Linux x64 和 64 位 Raspberry Pi OS 的 iBeacon 采集网关。使用 Python 3.14、Bleak、MQTT 5、TLS 1.3 和 SQLAlchemy 2.x。
+> iBeacon collection gateway for Windows 11 x64, Linux x64, and 64-bit Raspberry Pi OS. Built with Python 3.14, Bleak, MQTT 5, and TLS 1.3.
 
-## 快速开始
+## Quick start
 
-安装 [uv](https://docs.astral.sh/uv/) 后，在仓库根目录执行以下命令。依赖由 `uv.lock` 锁定，默认从阿里云 PyPI 镜像下载。
+Install [uv](https://docs.astral.sh/uv/), then run these commands from the repository root. Dependencies are locked by `uv.lock` and downloaded from the Aliyun PyPI mirror by default.
 
 ```shell
 uv sync --locked
 uv run --locked ble-tracker --source simulated --once
 ```
 
-第一条命令安装开发环境。第二条命令在本机模拟采集一个窗口，向标准输出写入 JSON 后退出。无需蓝牙硬件，也不会连接网络。日志写入标准错误和 `logs/`。
+The first command installs the development environment. The second collects one simulated window, writes JSON to stdout, and exits. It needs no Bluetooth hardware and opens no network connection. Logs go to stderr and `logs/`.
 
-| 用途 | 命令 |
+| Purpose | Command |
 | --- | --- |
-| 按当前配置连接公共 Broker，收发完整测试主题 | `uv run --locked ble-tracker` |
-| 持续向公共 Broker 发布模拟数据并接收命令 | `uv run --locked ble-tracker --source simulated` |
-| 持续运行但关闭 MQTT | `uv run --locked ble-tracker --offline` |
-| 使用真实蓝牙在本机扫描一次 | `uv run --locked ble-tracker --source ble --once` |
-| 测试本地数据库迁移 | `uv run --locked ble-tracker --migrate-only` |
-| 使用私有部署配置 | `uv run --locked ble-tracker --config config/private.local.toml` |
+| Connect to the public broker from the current config | `uv run --locked ble-tracker` |
+| Publish simulated data and accept commands | `uv run --locked ble-tracker --source simulated` |
+| Keep running with MQTT disabled | `uv run --locked ble-tracker --offline` |
+| Scan once with the local Bluetooth adapter | `uv run --locked ble-tracker --source ble --once` |
+| Apply local database migrations | `uv run --locked ble-tracker --migrate-only` |
+| Use a private deployment config | `uv run --locked ble-tracker --config config/private.local.toml` |
 
-通过 Ctrl+C 或 Linux SIGTERM 停止。生产安装使用 `uv sync --locked --no-dev`，服务管理器可直接运行 `.venv/bin/ble-tracker` 或 `.venv\Scripts\ble-tracker.exe`，并传入绝对配置路径。安装 wheel 时需随应用部署配置文件和受信任的 CA 文件。
+Stop with Ctrl+C, or with SIGTERM on Linux. For production, install with `uv sync --locked --no-dev` and run `.venv/bin/ble-tracker` or `.venv\Scripts\ble-tracker.exe` with an absolute config path. Wheel installs need the config files and trusted CA files deployed with the application.
 
-## 从 2.x 迁移
+## Security upgrade in 3.0
 
-1. 停止旧进程，备份 INI、受管设备列表和已有 SQLite 文件。旧版的 `requirements.txt`、INI、命令清单和脚本入口已由 uv、TOML 和 `ble-tracker` 替代。
-2. 参考 [默认配置](config/app-config.toml) 和 [私有配置](config/private.example.toml) 手动迁移参数。请删除旧 TOML 中的 `[[beacons]]`，无需导入 MAC 或 UUID 清单。迁移不会覆盖旧表 `ble_beacon_info`。
-3. 先升级数据库，再以本机单次扫描核对识别结果。新版协议使用 `ble/v3` 主题和 snake_case 字段，下游需同步更新。旧的远程停服和完整配置查询命令已经移除。
-4. 新版本出现问题时停止网关，恢复已备份的数据库与配置，避免将 3.0 数据库交给旧进程使用。
+Version 3.0 replaces the 2.x plaintext MQTT path with a locked-down transport and a narrower control surface.
 
-## 蓝牙和追踪
+- MQTT 5 connections require TLS 1.3, verify the broker certificate and hostname, and do not fall back to plaintext. Version 2.x defaulted to port `1883` with TLS disabled.
+- Private deployments require mTLS. Client certificates identify each gateway. Optional broker passwords are read from `MQTT_USERNAME` and `MQTT_PASSWORD`, not stored in TOML.
+- The public EMQX broker remains a test profile only. Production traffic belongs on a private broker with the [ACL example](deploy/emqx/acl.conf) so a gateway can subscribe only to its own command topic.
+- Commands require a unique `request_id` and a current UTC timestamp. The gateway rejects retained messages, oversized payloads, expired or future-dated requests, and duplicate JSON fields. Replayed `request_id` values return `duplicate`.
+- Remote `shutdown`, full configuration dump, and managed-beacon list commands from 2.x are removed. Status replies omit hostname and interface addresses. BLE MAC addresses are omitted from MQTT payloads and logs.
+- Secrets are redacted from logs. Command replies are published only on the gateway `responses` topic.
 
-Windows 使用 WinRT，Linux 使用 BlueZ 5.55 及以上版本及系统 D-Bus。先在系统中启用蓝牙并授予服务账户访问权限。Linux 可用 `bluetoothctl show` 检查适配器状态。程序不执行 sudo，不修改系统蓝牙开关。
+## Bluetooth and tracking
 
-- `bluetooth.source = "simulated"` 生成固定的模拟信标和周期性离场。改成 `"ble"` 使用本机蓝牙。命令行 `--source` 仅覆盖此次运行。
-- `auto` 模式持续扫描。每个窗口计算最近最多 512 个样本的中位数，再按 EMA 平滑。单次窗口最多接收 512 个不同身份。手动扫描共享扫描器，独立计算窗口中位数，不修改追踪状态。
-- 默认窗口 5 秒，EMA 系数 0.3。连续两个窗口达到 -70 dBm 触发进入，低于 -78 dBm 或持续收不到有效信号 20 秒触发离开。阈值与安装位置、发射功率有关，需要现场校准。
-- `command` 模式暂停连续定位，使用 MQTT 命令按需扫描。扫描器故障时暂停离场计时，退避 1–60 秒重试。完全没有广播时先检查适配器能否重新启动。
-- 设备身份由 UUID、major、minor 联合确定。同一三元组会合并。iBeacon 使用公开广播，无法凭三元组确认发射者身份。
-- 真实扫描默认接收所有可解析的 iBeacon。网关在首次触发进入事件时自动登记设备。命令可按 UUID 排除设备。`--once` 会打印附近的真实 iBeacon 标识，请保护其输出。
+Windows uses WinRT. Linux needs BlueZ 5.55 or later and the system D-Bus. Enable Bluetooth in the OS and grant the service account access. On Linux, `bluetoothctl show` reports adapter state.
 
-## 连接与证书
+- `bluetooth.source = "simulated"` emits demo beacons. Set `"ble"` to use the local adapter. `--source` overrides the value for the current run only.
+- `auto` mode scans continuously. Each window takes the median of up to 512 recent samples, then applies EMA smoothing. A window accepts at most 512 distinct identities.
+- Defaults: 5-second window, EMA coefficient `0.3`. Two consecutive windows at or above `-70 dBm` trigger enter. RSSI below `-78 dBm`, or 20 seconds without a valid sample, triggers leave. Calibrate thresholds for the install location and transmit power.
+- `command` mode pauses continuous tracking and scans on MQTT request. If the scanner fails, leave timers pause and retries back off from 1 to 60 seconds.
+- Device identity is the UUID, major, and minor tuple. iBeacon uses public advertisements, so the tuple does not prove who is transmitting.
+- Real scans accept every parseable iBeacon. The gateway registers a device on the first enter event. Commands can exclude devices by UUID. `--once` prints nearby iBeacon identifiers; protect that output.
 
-公共配置使用 [EMQX 公共测试服务](https://www.emqx.com/zh/mqtt/public-mqtt5-broker) 的 `broker.emqx.io:8883`。**当前 [app-config.toml](config/app-config.toml) 已接入公共测试主题，其他订阅者可以读取站点、网关、UUID、major、minor、RSSI 和时间戳，也可以向命令主题发送控制请求。** 仅在允许公开这些数据和接受公开控制的环境中启用。
+## Connection and certificates
+
+The public config uses the [EMQX public test broker](https://www.emqx.com/en/mqtt/public-mqtt5-broker) at `broker.emqx.io:8883`. **The current [app-config.toml](config/app-config.toml) is wired to public test topics. Other subscribers can read site, gateway, UUID, major, minor, RSSI, and timestamps, and can send control requests to the command topic.** Enable this only where those data and that control surface may be public.
 
 ```toml
 [mqtt]
@@ -61,40 +71,40 @@ profile = "public"
 broker = "broker.emqx.io"
 ```
 
-- 公共模式使用配置的站点和网关 ID，默认可订阅 `ble/v3/test-region/gateway-001/commands`，并发布 `telemetry`、`events`、`status`、`responses`。公共连接使用随机 MQTT Client ID，避免同名连接相互断开。请为实际测试选择独特的站点及网关 ID，以免不同设备共用同一主题。
-- 公共 Broker 没有客户端认证。任何知道主题的人都可以订阅数据和发送命令。生产环境请改用私有 Broker 和 mTLS。
-- `--offline`、`--once`、`--migrate-only` 始终不联网。
+- Public mode uses the configured site and gateway IDs. The default command topic is `ble/v3/test-region/gateway-001/commands`. Public connections use a random MQTT Client ID. Choose unique site and gateway IDs for real tests so devices do not share topics.
+- The public broker has no client authentication. Production deployments should use a private broker and mTLS.
+- `--offline`, `--once`, and `--migrate-only` never connect to the network.
 
-若启动时提示 `broker.emqx.io requires mqtt.profile="public"`，请将 `[mqtt]` 的 `profile` 设为 `"public"`，并保持 `[mqtt.auth]` 的 `mode = "none"`。私有部署需要独立服务器地址和客户端证书。
+If startup reports `broker.emqx.io requires mqtt.profile="public"`, set `[mqtt] profile` to `"public"` and keep `[mqtt.auth] mode = "none"`.
 
-`mqtt.tls.ca_file` 默认指向 `config/broker.emqx.io-ca.crt`。支持 PEM 编码的 .crt 或 .pem 文件。留空使用系统信任库。显式指定的文件无法加载时启动失败。连接强制使用 TLS 1.3 并校验服务端证书和主机名，失败后不回退明文。
+`mqtt.tls.ca_file` defaults to `config/broker.emqx.io-ca.crt`. PEM `.crt` or `.pem` files are accepted. An empty value uses the system trust store. Connections require TLS 1.3 and verify the server certificate and hostname.
 
-路径可以是绝对路径。配置位于 `config/` 时，相对路径从它的上一级目录解析。其他配置文件从所在目录解析。可使用 `--root` 显式指定证书、数据库和日志的基准目录。
+When the config lives in `config/`, relative paths resolve from the parent of that directory. Other config files resolve from their own directory. `--root` sets the base directory for certificates, the database, and logs.
 
-### 私有 EMQX
+### Private EMQX
 
-1. 复制 `config/private.example.toml` 为 `config/private.local.toml`，设置私有 Broker 域名、唯一网关 ID 和站点。确保服务端证书的 SAN 包含实际连接域名。
-2. 为每台网关签发独立客户端证书，CN 与 `gateway_id` 一致。将受信任的服务端 CA、客户端证书链和对应私钥放入 `config/private/` 或配置指定的路径。私钥只允许服务账户读取，避免纳入 Git。证书轮换后重启网关。
-3. 参考 [专用 EMQX 配置示例](deploy/emqx/gateway.conf.example) 及 [ACL 示例](deploy/emqx/acl.conf)。示例将证书 CN 映射为用户名和 Client ID，网关仅能读取自身命令，控制服务使用独立证书。替换示例身份及站点，关闭其他可绕过认证的入口，确认授权链没有优先放行规则。共享集群须隔离配置影响范围。
-4. `mqtt.auth.mode = "mtls"` 使用客户端证书。如 Broker 还要求密码认证，设置 `"mtls_password"` 并通过 `MQTT_USERNAME`、`MQTT_PASSWORD` 注入凭据。启用 CN 映射时应按映射后的用户名配置认证器。吊销泄漏的证书并断开相关会话。参考 [EMQX X.509](https://docs.emqx.com/zh/emqx/latest/guides/access-control/authn/x509.html) 和 [CRL 检查](https://docs.emqx.com/zh/emqx/latest/guides/network/crl.html)。
-5. 测试没有客户端证书、证书过期、证书已吊销、跨站点发布和设备互发命令时均遭拒绝。以下命令可先在不连接 Broker 时验证私有数据库和采集。
+1. Copy `config/private.example.toml` to `config/private.local.toml`. Set the private broker hostname, a unique gateway ID, and the site. The server certificate SAN must include the hostname used to connect.
+2. Issue a client certificate per gateway, with CN matching `gateway_id`. Place the trusted server CA, client certificate chain, and private key in `config/private/` or the paths named in config. Restrict the private key to the service account and keep it out of Git. Restart the gateway after certificate rotation.
+3. Follow the [dedicated EMQX config example](deploy/emqx/gateway.conf.example) and [ACL example](deploy/emqx/acl.conf). The examples map certificate CN to username and Client ID. A gateway may read only its own commands. The control service uses a separate certificate.
+4. `mqtt.auth.mode = "mtls"` uses the client certificate. If the broker also requires a password, set `"mtls_password"` and inject `MQTT_USERNAME` and `MQTT_PASSWORD`. See [EMQX X.509](https://docs.emqx.com/en/emqx/latest/access-control/authn/x509.html) and [CRL checks](https://docs.emqx.com/en/emqx/latest/network/crl.html).
+5. Confirm that missing, expired, or revoked client certificates, cross-site publishes, and gateway-to-gateway commands are all rejected. The commands below verify the private database and acquisition path before connecting to the broker.
 
 ```shell
 uv run --locked ble-tracker --config config/private.local.toml --migrate-only
 uv run --locked ble-tracker --config config/private.local.toml --offline --once
 ```
 
-## MQTT 5 协议
+## MQTT 5 protocol
 
-默认主题前缀为 `ble/v3/{site_id}/{gateway_id}`。所有消息为 UTF-8 JSON。重连后重新订阅。网关每 60 秒报告一次健康状态，并用遗嘱报告异常离线。
+The default topic prefix is `ble/v3/{site_id}/{gateway_id}`. Every message is UTF-8 JSON. The gateway reports health every 60 seconds and uses a last will for unexpected offline.
 
-| 后缀 | 方向 | QoS | Retain | 含义 |
+| Suffix | Direction | QoS | Retain | Meaning |
 | --- | --- | --- | --- | --- |
-| telemetry | 上行 | 0 | 否 | 最近一个采集窗口 |
-| events | 上行 | 1 | 否 | 进入、离开及停留时长 |
-| status | 上行 | 1 | 是 | 网关在线状态和健康指标 |
-| commands | 下行 | 1 | 否 | 控制请求 |
-| responses | 上行 | 1 | 否 | 命令结果 |
+| telemetry | uplink | 0 | no | Latest collection window |
+| events | uplink | 1 | no | Enter, leave, and dwell time |
+| status | uplink | 1 | yes | Gateway online state and health |
+| commands | downlink | 1 | no | Control requests |
+| responses | uplink | 1 | no | Command results |
 
 ```json
 {
@@ -117,9 +127,23 @@ uv run --locked ble-tracker --config config/private.local.toml --offline --once
 }
 ```
 
-### 命令
+### Commands
 
-每次使用新的 `request_id` 和当前 UTC 时间戳。请求 ID 长度 1–64，仅允许英文字母、数字、下划线和连字符。可选 `trace_id` 为 32 位小写十六进制，缺失时自动生成。网关拒绝保留消息、超过 4096 字节、超过 `mqtt.command_timeout_seconds` 或超前 5 秒以上的命令。该超时可配置为 30–600 秒，默认 30 秒；当前 [app-config.toml](config/app-config.toml) 设为 600 秒。服务器与网关需同步时钟。
+Use a new `request_id` and the current UTC timestamp on every request. `request_id` is 1–64 characters of letters, digits, underscore, or hyphen. Optional `trace_id` is 32 lowercase hex characters and is generated when omitted. The gateway rejects retained messages, payloads over 4096 bytes, commands older than `mqtt.command_timeout_seconds`, and timestamps more than 5 seconds in the future. The timeout is configurable from 30 to 600 seconds and defaults to 30 seconds; the current [app-config.toml](config/app-config.toml) sets 600 seconds. Keep the broker and gateway clocks in sync.
+
+Publish requests to `ble/v3/{site_id}/{gateway_id}/commands`. With the default config that topic is `ble/v3/test-region/gateway-001/commands`. Read results from `ble/v3/test-region/gateway-001/responses`. Replace the timestamp with the current UTC time.
+
+Status request on `ble/v3/test-region/gateway-001/commands`:
+
+```json
+{
+  "request_id": "status-001",
+  "command": "status",
+  "timestamp": "2026-12-19T13:30:01.126Z"
+}
+```
+
+Scan request on `ble/v3/test-region/gateway-001/commands`:
 
 ```json
 {
@@ -131,17 +155,17 @@ uv run --locked ble-tracker --config config/private.local.toml --offline --once
 }
 ```
 
-| command | 参数 | 行为 |
+| command | Parameters | Behavior |
 | --- | --- | --- |
-| status | 无 | 返回脱敏的运行状态 |
-| scan | duration 为 1–10 的整数，默认 5 | 返回一次扫描结果 |
-| set_scan_policy | 例如 `"policy": {"mode":"auto","window_seconds":5,"enter_rssi":-70}` | 合并验证后原子保存，重启后生效的策略优先于 TOML |
+| status | none | Return redacted runtime status |
+| scan | integer `duration` from 1 to 10, default 5 | Return one scan result |
+| set_scan_policy | for example `"policy": {"mode":"auto","window_seconds":5,"enter_rssi":-70}` | Merge, validate, and save atomically. Saved policy overrides TOML after restart |
 
-策略支持调整扫描模式、窗口和追踪参数，禁止远程修改 `source`。有效请求会在固定的 responses 主题得到 `request_id`、`trace_id` 和 `result`。重复请求返回 `duplicate`，无效请求只记录脱敏告警。若提供 MQTT 5 Correlation Data，网关原样返回，不接受自定义回复主题。
+Policy updates can change scan mode, window, and tracking parameters. Remote changes to `source` are rejected. Valid requests receive `request_id`, `trace_id`, and `result` on the fixed `responses` topic. Duplicate requests return `duplicate`. If MQTT 5 Correlation Data is present, the gateway echoes it.
 
-### 按 UUID 排除
+### Exclude by UUID
 
-向启动日志中的 `SUBSCRIBE configured` 主题发送，替换时间戳和请求 ID。
+Publish to `ble/v3/{site_id}/{gateway_id}/commands`. With the default config that topic is `ble/v3/test-region/gateway-001/commands`. Replace the timestamp and request ID.
 
 ```json
 {
@@ -152,46 +176,26 @@ uv run --locked ble-tracker --config config/private.local.toml --offline --once
 }
 ```
 
-- `excluded_uuids` 只能通过命令设置。数组整体替换已有列表，忽略大小写并去重。传 `[]` 恢复全量扫描，省略此字段保留现有列表。状态查询返回 `excluded_uuid_count`。
-- 策略保存到 SQLite，按部署、网关和数据源隔离。自动扫描、手动扫描、重启及同配置的 `--once` 都使用该策略。被排除 UUID 的所有 major/minor 均从扫描结果、排名与待发遥测中过滤。原始 BLE 地址数与广播数仍按接收情况统计。
-- 排除时结束相应的活动会话并标记中断，不生成虚假的离开事件。策略生效前已入库的历史事件仍按原规则补发。
+- `excluded_uuids` can be set only by command. The array replaces the current list. Send `[]` to restore a full scan. Status queries return `excluded_uuid_count`.
+- Policy is stored in SQLite and isolated by deployment, gateway, and source. Automatic scans, manual scans, restarts, and `--once` with the same config all use it.
+- Exclusion ends matching active sessions and marks them interrupted. It does not emit a false leave event.
 
-## 数据、日志和故障恢复
+## Data, logs, and recovery
 
-终端日志在级别前显示 UTC 年月日和时分秒，例如 `2026-12-19 13:30:01 INFO [trace_id] ble_tracker.mqtt …`。JSONL 时间戳保留毫秒和 UTC 标记。
+At `INFO`, startup lists the four publish topics and one subscribe topic. Each scan window writes one `scan.completed` record. The console lists up to 20 iBeacons by last RSSI. Set `[logging] scan_top_n` to `0` to keep counts only.
 
-在 `INFO` 级别，启动横幅后列出 4 个 `PUBLISH` 主题和 1 个 `SUBSCRIBE` 主题的完整路径及 QoS。`configured` 表示客户端已配置该主题。`disabled` 仅预览路径，未启用收发。MQTT 整体关闭时会打印原因。
+Startup upgrades SQLite with Alembic. A record is marked delivered only after a successful PUBACK. QoS 1 can produce duplicates; consumers should deduplicate on `event_id`.
 
-实际发送以 QoS 0 的 `PUBLISH sent` 或 QoS 1 的 `PUBACK` 返回码为准。每次订阅和重连订阅成功后会打印 `SUBACK active`。
+- Events include `session_id`, `event_id`, `action`, and `entered_at`. Leave events also include `exited_at`, `duration_ms`, and `interrupted`.
+- While offline, telemetry keeps only the latest window. Events retry in order. After the broker, topic prefix, site, gateway, or source changes, old events are not replayed to the new target. Check `pending_events` before switching.
+- Confirmed outbox records are kept for 7 days. Events and closed sessions are kept for 30 days by default. Unconfirmed events are retained until delivered.
+- Logs are written to `logs/ble-tracker.YYYY-MM-DD.NNNN.jsonl`. Cleanup keeps today and the previous 6 days by default. Logs, database rows, messages, and retries share `trace_id`.
 
-每个扫描窗口输出一条 `scan.completed`。BLE 设备数按窗口内不同的广播地址统计，广播数按回调次数统计，iBeacon 数按过滤后不同的 UUID、Major、Minor 组合统计。随机地址可能使同一台设备被计入多个地址。控制台按最后一次 RSSI 从强到弱列出最多 20 个 iBeacon，JSONL 文件的 `top_beacons` 数组保留同一排名。设备地址不写入日志。
+## Migrate from 2.x
 
-本地日志默认含完整信标 UUID。将 `[logging]` 下的 `scan_top_n` 设为 0 可仅记录统计信息，允许范围为 0–20。此选项不改变 MQTT 载荷、追踪逻辑或 `--once` 输出的完整 JSON。
+1. Stop the old process. Back up the INI file, managed device list, and existing SQLite files. uv, TOML, and `ble-tracker` replace `requirements.txt`, INI, the command list, and the old script entry point.
+2. Move settings by hand using the [default config](config/app-config.toml) and [private config](config/private.example.toml). Remove `[[beacons]]` from old TOML. MAC or UUID lists do not need to be imported. Migration leaves the old `ble_beacon_info` table in place.
+3. Upgrade the database first, then run one local scan to confirm identification. The new protocol uses `ble/v3` topics and snake_case fields. Remote shutdown and full config query commands have been removed.
+4. If 3.0 has a problem, stop the gateway and restore the backed-up database and config. Do not point an old process at a 3.0 database.
 
-启动时使用 Alembic 升级 SQLite。单个工作线程按事务创建 SQLAlchemy Session。状态变化、事件和待发送记录同事务提交，收到成功 PUBACK 才标记投递。QoS 1 可能产生重复消息，下游按 `event_id` 去重。PUBACK 仅代表 Broker 接收，业务消费者须自行保障订阅和持久化。
-
-- 事件含 `session_id`、`event_id`、`action` 和 `entered_at`。离开事件还包含 `exited_at`、`duration_ms` 和 `interrupted`。每分钟及正常退出时保存活动会话时长，重启恢复时标记中断并排除停机时间。断电可能丢失最后一个检查点后的时长。
-- 断网时遥测只保留最新窗口。事件按顺序重试。环境、Broker、主题前缀、站点、网关或数据源变化后，不会向新目标重放旧事件。切换前应检查 `pending_events`。
-- 已确认的 Outbox 记录保留 7 天，事件和已结束会话默认保留 30 天。未确认事件始终保留，请监控磁盘空间。
-- 日志位于 `logs/ble-tracker.YYYY-MM-DD.NNNN.jsonl`。使用 UTC 自然日，单卷默认 50 MB。启动时和每 24 小时清理一次，默认保留今天及前 6 天。日志、数据库、消息、确认回调和重试均使用 `trace_id` 关联。
-
-## 验证
-
-```shell
-uv run --locked ruff check
-uv run --locked ruff format --check
-uv run --locked pyright
-uv run --locked pytest --cov=ble_tracker --cov-fail-under=90
-uv build --no-sources
-```
-
-集成测试使用 OpenSSL CLI 生成临时证书，仅监听回环地址。CI 覆盖 Windows x64、Linux x64、Linux ARM64。加速回放覆盖 72 小时的信号序列。发布前仍需在各平台真实硬件上连续运行 72 小时，记录 CPU、内存、队列积压与磁盘趋势，验证适配器拔插、网络中断、Broker 重启及证书轮换。
-
-离线耐久测试脚本使用临时数据库和日志目录，退出时自动清理。它不会连接 Broker。第一条命令快速验证模拟链路。第二条命令需要附近有真实 iBeacon，默认持续 72 小时，每分钟输出一条 JSON 统计。全程无有效信标或采样间隔超过 30 秒与 3 个窗口两者中的较大值时，退出码为 1。
-
-```shell
-uv run --locked python tools/soak.py --seconds 12
-uv run --locked python tools/soak.py --source ble --config config/private.local.toml > soak.jsonl
-```
-
-原始项目由 [Jason/GeW](https://jason-gew.github.io) 创建，许可见 [LICENSE](LICENSE)。
+Questions are welcome on [GitHub Issues](https://github.com/Jason-Gew/BLE-Beacon-Tracking-System/issues).
