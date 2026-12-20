@@ -11,7 +11,12 @@ ema_alpha = 0.3
 enter_rssi = -70
 exit_rssi = -78
 enter_windows = 2
+tracking_strategy = "adaptive" # omitted in legacy policies = fixed
+min_samples_per_window = 2
+weak_windows = 2
 exit_timeout_seconds = 20
+missing_timeout_seconds = 30
+ema_reset_windows = 2
 
 [logging]
 level = "INFO"

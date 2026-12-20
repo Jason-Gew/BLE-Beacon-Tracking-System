@@ -56,10 +56,31 @@ Windows 使用 WinRT，Linux 使用 BlueZ 5.55 及以上版本及系统 D-Bus。
 
 - `bluetooth.source = "simulated"` 生成模拟信标。改成 `"ble"` 使用本机蓝牙。命令行 `--source` 仅覆盖此次运行。
 - `auto` 模式持续扫描。每个窗口计算最近最多 512 个样本的中位数，再按 EMA 平滑。单次窗口最多接收 512 个不同身份。
-- 默认窗口 5 秒，EMA 系数 0.3。连续两个窗口达到 -70 dBm 触发进入，低于 -78 dBm 或持续收不到有效信号 20 秒触发离开。阈值与安装位置、发射功率有关，需要现场校准。
+- 示例配置启用 `tracking_strategy = "adaptive"`。没有设置该字段的旧 TOML 或 SQLite 策略沿用 `fixed`，按 EMA 连续达标进入，并使用单一退出超时。SQLite 已保存的策略优先于 TOML。
 - `command` 模式暂停连续定位，使用 MQTT 命令按需扫描。扫描器故障时暂停离场计时，退避 1–60 秒重试。
 - 设备身份由 UUID、major、minor 联合确定。iBeacon 使用公开广播，无法凭三元组确认发射者身份。
-- 真实扫描默认接收所有可解析的 iBeacon。网关在首次触发进入事件时自动登记设备。命令可按 UUID 排除设备。`--once` 会打印附近的真实 iBeacon 标识，请保护其输出。
+- 默认接收所有可解析的 iBeacon，首次进入时自动登记。普通蓝牙广播只参与窗口统计。地址数量不能代表人数，也无法稳定识别未安装配套 App 的手机或手表。建议使用具有唯一三元组的专用标签。`--once` 会打印附近的 iBeacon 标识，请保护其输出。
+
+### 自适应追踪
+
+使用下面的 `set_scan_policy` 请求片段可将已有策略切换到示例参数，发送时补齐请求 ID 和时间戳。
+
+```json
+{
+  "command": "set_scan_policy",
+  "policy": {
+    "tracking_strategy": "adaptive",
+    "window_seconds": 5, "ema_alpha": 0.3, "ema_reset_windows": 2,
+    "enter_rssi": -70, "enter_windows": 2, "min_samples_per_window": 2,
+    "exit_rssi": -78, "weak_windows": 2,
+    "exit_timeout_seconds": 20, "missing_timeout_seconds": 30
+  }
+}
+```
+
+- 连续两窗中位数达到 -70 dBm 且每窗至少两个样本才确认进入。低频标签可将样本数下限调至 1。在场后只要中位数达到 -78 dBm 即续期。EMA 用于趋势分析，连续缺失两窗后按新中位数重新初始化。
+- 从最后有效样本开始计时。连续两窗低于 -78 dBm 后采用 20 秒期限，随后丢包也保持该期限。其余未恢复的情况采用 30 秒期限。弱信号与丢包交替不会重置起点。每窗结束先检查恢复，再判断到期，确认可能延迟一个窗口。
+- 自适应模式要求 `window_seconds × weak_windows ≤ exit_timeout_seconds ≤ missing_timeout_seconds`。适配器异常或共享扫描中途重启时，丢弃受影响窗口并暂停计时。正常收到其他设备广播但目标消失仍然计时。
 
 ## 连接与证书
 
@@ -106,12 +127,18 @@ uv run --locked ble-tracker --config config/private.local.toml --offline --once
 | commands | 下行 | 1 | 否 | 控制请求 |
 | responses | 上行 | 1 | 否 | 命令结果 |
 
+### 实时遥测
+
+使用示例配置时，订阅 `ble/v3/test-region/gateway-001/telemetry`。`auto` 模式每完成一个扫描窗口就生成一条 `beacon.telemetry`，默认每 5 秒一次。`data` 包含本窗扫描到的所有未被排除的 iBeacon，包括尚未触发进入事件的信标。空窗口发送 `"data": []`。
+
+收不到消息时，先在同一个 Broker 上订阅 `ble/v3/test-region/gateway-001/status`，检查最新状态的 `online`、`mode` 和 `scanner_active`。保持遥测订阅在线，等待至少一个完整窗口。遥测使用 QoS 0，不保留历史消息，过期时间为 30 秒。日志中的 `PUBLISH sent` 只表示客户端已发送，无法确认订阅端是否收到。按需 `scan` 结果发往 `responses`，`--once` 只打印本地结果。
+
 ```json
 {
   "schema_version": 3,
   "trace_id": "1f76b620d4024c74892fb53d064017ea",
-  "gateway_id": "gw-001",
-  "site_id": "sh-office",
+  "gateway_id": "gateway-001",
+  "site_id": "test-region",
   "timestamp": "2026-12-19T13:30:01.126Z",
   "type": "beacon.telemetry",
   "data": [{
@@ -121,7 +148,9 @@ uv run --locked ble-tracker --config config/private.local.toml --offline --once
     "minor": 512,
     "measured_power": -65,
     "rssi": -57,
+    "median_rssi": -58,
     "filtered_rssi": -58.4,
+    "present": true,
     "sample_count": 12
   }]
 }
@@ -182,13 +211,32 @@ uv run --locked ble-tracker --config config/private.local.toml --offline --once
 
 ## 数据、日志和故障恢复
 
-在 `INFO` 级别，启动后列出 4 个发布主题和 1 个订阅主题。每个扫描窗口输出一条 `scan.completed`。控制台按最后一次 RSSI 列出最多 20 个 iBeacon。将 `[logging]` 下的 `scan_top_n` 设为 0 可仅记录统计信息。
+在 `INFO` 级别，启动后列出 4 个发布主题和 1 个订阅主题。每个扫描窗口输出一条 `scan.completed`。控制台按末次 RSSI 列出最多 20 个 iBeacon，并显示中位数。将 `[logging]` 下的 `scan_top_n` 设为 0 可仅记录统计信息。自动遥测的 `present` 表示会话仍在进行，`filtered_rssi` 为 EMA。手动扫描和 `--once` 只返回单窗数据，平滑值等于中位数，不更新会话。
 
 启动时使用 Alembic 升级 SQLite。收到成功 PUBACK 才标记投递。QoS 1 可能产生重复消息，下游按 `event_id` 去重。
 
-- 事件含 `session_id`、`event_id`、`action` 和 `entered_at`。离开事件还包含 `exited_at`、`duration_ms` 和 `interrupted`。
+- `events` 主题的消息类型为 `beacon.event`。`data` 含 `session_id`、`event_id`、`action` 和 `entered_at`。`enter` 的 `data.rssi` 为确认进入窗口的末次原始 RSSI（dBm），与同窗遥测的 `rssi` 一致。`exit` 的 `data.rssi` 为 `null`，并携带 `exited_at`、`duration_ms` 和 `interrupted`。
 - 断网时遥测只保留最新窗口。事件按顺序重试。Broker、主题前缀、站点、网关或数据源变化后，不会向新目标重放旧事件。切换前应检查 `pending_events`。
 - 已确认的 Outbox 记录保留 7 天，事件和已结束会话默认保留 30 天。未确认事件始终保留。
+
+### 停留报表与跨网关区域估算
+
+升级前备份 SQLite。启动或 `--migrate-only` 自动执行 `0002_presence`。原有 `duration_ms` 从确认进入算到确认退出。新增 `estimated_duration_ms` 从成功进入的候选阶段首次达标样本算到最后一次有效样本，扣除扫描暂停时间，包含其间恢复的短暂缺口。两者都无法证明人员的实际停留。
+
+事件包含 `first_detected_at`、`last_received_at`、`last_valid_seen_at` 和估算时长。离开原因 `exit_reason` 为 `weak_signal` 或 `missing`。同一部署、网关和标签在确认离开后 30 秒内再次确认进入时，新会话标记 `short_return`，两次会话分别保存。已结束会话可从 SQLite 视图查询，`dwell_ms` 优先取估算值，旧记录回退到原时长。
+
+```sql
+SELECT scope, beacon_id, entered_at, exited_at, dwell_ms, exit_reason, short_return, interrupted
+FROM session_report ORDER BY entered_at DESC;
+```
+
+对齐站点内网关时钟，将同一部署的自动遥测 JSON 按时间排序，每行一条，通过标准输入离线估算房间。PowerShell 示例使用已导出的遥测文件。
+
+```powershell
+Get-Content -Encoding utf8 telemetry.jsonl | uv run --locked python -m ble_tracker.zones --zone site/gw1=RoomA --zone site/gw2=RoomB
+```
+
+工具按站点和标签比较同一 UTC 时间窗口内的最新有效观测，默认窗口 5 秒。只比较在场且中位数达到 -78 dBm 的信号。同一区域取最强 EMA，前两名相差不足 4 dB 时，保留仍在该范围内的上一区域，否则输出 `null`。缺少有效观测时无输出。可用 `--window-seconds`、`--exit-rssi`、`--margin-db` 校准。未映射的网关以其 ID 为区域名。工具不连接 Broker，不修改网关事件。
 - 日志位于 `logs/ble-tracker.YYYY-MM-DD.NNNN.jsonl`。默认保留今天及前 6 天。日志、数据库、消息和重试均使用 `trace_id` 关联。
 
 ## 从 2.x 迁移
