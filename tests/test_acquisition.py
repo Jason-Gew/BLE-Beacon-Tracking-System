@@ -5,9 +5,10 @@ from uuid import UUID
 
 import pytest
 
-from ble_tracker.bluetooth import Sample, Scanner, Window, parse_ibeacon
 from ble_tracker.config import DEMO_BEACON, Policy
-from ble_tracker.tracking import Tracker
+from ble_tracker.models.scanning import Sample, Window
+from ble_tracker.services.bluetooth import Scanner, parse_ibeacon
+from ble_tracker.services.tracking import Tracker
 
 PACKET = b"\x02\x15" + UUID(DEMO_BEACON.split(":")[0]).bytes + bytes.fromhex("0001 0200 bf")
 
@@ -29,7 +30,7 @@ def test_parse_and_filter():
 
 
 async def test_shared_scanner_and_random_address(caplog):
-    caplog.set_level("INFO", logger="ble_tracker.bluetooth")
+    caplog.set_level("INFO", logger="ble_tracker.services.bluetooth")
     radio = AsyncMock()
     factory = Mock(return_value=radio)
     scanner = Scanner(False, factory)

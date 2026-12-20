@@ -8,13 +8,14 @@ import pytest
 from paho.mqtt.client import MQTTMessage
 from sqlalchemy import func, inspect, select
 
-from ble_tracker.application import Gateway, run
-from ble_tracker.commands import parse_command
+from ble_tracker.application import run
 from ble_tracker.config import DEMO_BEACON, MQTT, TLS, Policy, checked, load_config
-from ble_tracker.context import generate_trace_id, get_trace_id, timestamp, trace_id_context
-from ble_tracker.database import Store
 from ble_tracker.models import Outbox, TrackingEvent, TrackingSession
-from ble_tracker.mqtt import Broker, envelope, tls_context
+from ble_tracker.services.commands import parse_command
+from ble_tracker.services.database import Store
+from ble_tracker.services.gateway import Gateway
+from ble_tracker.services.mqtt import Broker, envelope, tls_context
+from ble_tracker.utils.context import generate_trace_id, get_trace_id, timestamp, trace_id_context
 
 
 def packet(action="enter"):

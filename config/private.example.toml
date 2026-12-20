@@ -7,6 +7,12 @@ site_id = "sh-office"
 source = "ble"
 mode = "auto"
 window_seconds = 5
+tracking_strategy = "adaptive"
+min_samples_per_window = 2
+weak_windows = 2
+exit_timeout_seconds = 20
+missing_timeout_seconds = 30
+ema_reset_windows = 2
 
 [mqtt]
 profile = "private"

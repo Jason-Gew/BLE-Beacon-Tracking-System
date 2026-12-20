@@ -9,10 +9,10 @@ from paho.mqtt.packettypes import PacketTypes
 from paho.mqtt.properties import Properties
 from paho.mqtt.reasoncodes import ReasonCode
 
-from ble_tracker.application import Gateway
 from ble_tracker.config import Auth, Policy
-from ble_tracker.context import generate_trace_id
-from ble_tracker.mqtt import Broker
+from ble_tracker.services.gateway import Gateway
+from ble_tracker.services.mqtt import Broker
+from ble_tracker.utils.context import generate_trace_id
 
 
 async def test_public_topic_logging(public, caplog):
@@ -37,7 +37,7 @@ async def test_public_topic_logging(public, caplog):
 
 
 async def test_command_limits(private):
-    with patch("ble_tracker.mqtt.tls_context"):
+    with patch("ble_tracker.services.mqtt.tls_context"):
         broker = Broker(private)
 
     def send(payload, retain=False):
@@ -60,7 +60,7 @@ async def test_auth_and_acknowledgements(private, monkeypatch):
     mode = Auth(mode="mtls_password", username_env="UNIT_MQTT_USR", password_env="UNIT_MQTT_PWD")
     config = replace(private, mqtt=replace(private.mqtt, auth=mode))
     monkeypatch.delenv(mode.password_env, raising=False)
-    with patch("ble_tracker.mqtt.tls_context"):
+    with patch("ble_tracker.services.mqtt.tls_context"):
         with pytest.raises(ValueError):
             Broker(config)
         monkeypatch.setenv(mode.password_env, "example")
@@ -109,7 +109,7 @@ async def test_automatic_pause_resume_and_cancel(private, store):
 
 
 async def test_offline_queue_keeps_latest(private, store):
-    with patch("ble_tracker.mqtt.tls_context"):
+    with patch("ble_tracker.services.mqtt.tls_context"):
         broker = Broker(private)
     gateway = Gateway(private, store, broker)
     sent = []

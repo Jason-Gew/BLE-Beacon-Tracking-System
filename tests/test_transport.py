@@ -9,12 +9,15 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from paho.mqtt.packettypes import PacketTypes
+from paho.mqtt.properties import Properties
 
-from ble_tracker.application import Gateway
-from ble_tracker.config import TLS
-from ble_tracker.context import generate_trace_id, timestamp, trace_id_context
-from ble_tracker.logging import LogService
-from ble_tracker.mqtt import Broker, tls_context
+from ble_tracker.config import DEMO_BEACON, TLS
+from ble_tracker.models.scanning import Sample, Window
+from ble_tracker.services.gateway import Gateway
+from ble_tracker.services.logging import LogService
+from ble_tracker.services.mqtt import Broker, tls_context
+from ble_tracker.utils.context import generate_trace_id, timestamp, trace_id_context
 
 
 @pytest.fixture
@@ -115,6 +118,7 @@ async def test_mtls_reconnect(pki, private, public, store, tmp_path):
     errors = []
     done = asyncio.Event()
     received = asyncio.Event()
+    telemetry = []
     topic = b"ble/v3/test-region/gw-001/commands"
 
     async def peer(reader, writer):
@@ -142,6 +146,15 @@ async def test_mtls_reconnect(pki, private, public, store, tmp_path):
                     continue
                 assert header >> 4 == 3
                 end = 2 + int.from_bytes(data[:2])
+                if data[2:end] == b"ble/v3/test-region/gw-001/telemetry":
+                    assert header == 0x30  # QoS 0, no retain bit or packet identifier
+                    props, size = Properties(PacketTypes.PUBLISH).unpack(data[end:])
+                    assert getattr(props, "ContentType", None) == "application/json"
+                    assert getattr(props, "MessageExpiryInterval", None) == 30
+                    packet = json.loads(data[end + size :])
+                    assert packet["type"] == "beacon.telemetry" and packet["schema_version"] == 3
+                    telemetry.append(packet["data"])
+                    continue
                 payload = json.loads(data[end + 3 + data[end + 2] :])
                 if data[2:end].endswith(b"/responses"):
                     assert payload["trace_id"] == trace_id and payload["result"] == "ok"
@@ -170,9 +183,20 @@ async def test_mtls_reconnect(pki, private, public, store, tmp_path):
                 broker.start()
                 payload, correlation = await broker.receive()
                 assert correlation == b"xy"
+                gateway = Gateway(cfg, store, broker)
                 with trace_id_context.set(generate_trace_id()):
-                    await Gateway(cfg, store, broker).dispatch(broker, payload, correlation)
+                    await gateway.dispatch(broker, payload, correlation)
                 await received.wait()
+                window = Window()
+                window.add(Sample(DEMO_BEACON, -65, -88))
+                worker = asyncio.create_task(gateway.telemetry(broker))
+                try:
+                    for rows in (window.rows(), []):
+                        await gateway.process(rows)
+                        await gateway.latest.join()
+                finally:
+                    worker.cancel()
+                    await asyncio.gather(worker, return_exceptions=True)
         finally:
             await broker.close()
             logs.close()
@@ -180,6 +204,9 @@ async def test_mtls_reconnect(pki, private, public, store, tmp_path):
                 raise errors[0]
         await asyncio.wait_for(done.wait(), 3)
     assert not errors and len(prefixes) == 2
+    [(reading,), empty] = telemetry
+    assert reading["rssi"] == -88 and reading["present"] is False
+    assert empty == []
     records = [json.loads(line) for f in (tmp_path / "logs").glob("*.jsonl") for line in f.read_text().splitlines()]
     assert any(r.get("event") == "mqtt.publish_ack" and r["trace_id"] == trace_id for r in records)
     base = "ble/v3/test-region/gw-001"

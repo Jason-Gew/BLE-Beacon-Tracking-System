@@ -1,6 +1,7 @@
 import asyncio
 import json
 from dataclasses import replace
+from importlib.metadata import version
 from types import SimpleNamespace
 from typing import cast
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -11,13 +12,14 @@ from paho.mqtt.packettypes import PacketTypes
 from paho.mqtt.properties import Properties
 from paho.mqtt.reasoncodes import ReasonCode
 
-from ble_tracker.application import Gateway, main, run
-from ble_tracker.bluetooth import Sample, Window
+from ble_tracker.application import main, run
 from ble_tracker.config import DEMO_BEACON, Logging, Policy, load_config
-from ble_tracker.context import generate_trace_id, timestamp, trace_id_context
-from ble_tracker.logging import LogService
-from ble_tracker.mqtt import Broker, envelope
-from ble_tracker.tracking import Tracker
+from ble_tracker.models.scanning import Sample, Window
+from ble_tracker.services.gateway import Gateway
+from ble_tracker.services.logging import LogService
+from ble_tracker.services.mqtt import Broker, envelope
+from ble_tracker.services.tracking import Tracker
+from ble_tracker.utils.context import generate_trace_id, timestamp, trace_id_context
 
 
 def test_cli(tmp_path, monkeypatch, capsys):
@@ -32,7 +34,7 @@ def test_cli(tmp_path, monkeypatch, capsys):
     captured = capsys.readouterr()
     result = json.loads(captured.out)
     assert "BLE Beacon Tracking System" in captured.err
-    assert "Version 3.0.1" in captured.err
+    assert f"Version {version('ble-beacon-tracking-system')}" in captured.err
     assert "MQTT disabled (--once)" in captured.err
     assert "PUBLISH disabled | topic=ble/v3/test-region/gw-001/telemetry" in captured.err
     assert "SUBSCRIBE disabled | topic=ble/v3/test-region/gw-001/commands" in captured.err
@@ -84,14 +86,14 @@ async def test_public_real_connects(public):
 async def test_public_ble_topics(tmp_path, caplog):
     caplog.set_level("INFO")
     path = tmp_path / "app.toml"
-    path.write_text('[bluetooth]\nsource="ble"\n[mqtt]\nprofile="public"\n')
+    path.write_text('[client]\ngateway_id="gateway-001"\n[bluetooth]\nsource="ble"\n[mqtt]\nprofile="public"\n')
     cfg = load_config(path)
-    topic = "ble/v3/test-region/gw-001/telemetry"
+    topic = "ble/v3/test-region/gateway-001/telemetry"
     window = Window()
     for minor in (1, 2):
         window.add(Sample(f"06f62a6d-f66f-88bd-b66e-2b12fd6e96aa:3:{minor}", -65, -60))
     rows = window.rows()
-    with patch("ble_tracker.mqtt.mqtt.Client") as client:
+    with patch("ble_tracker.services.mqtt.mqtt.Client") as client:
         transport = client.return_value
 
         def publish(*args, **kwargs):
@@ -125,6 +127,7 @@ async def test_public_ble_topics(tmp_path, caplog):
         call = transport.publish.call_args_list[0]
         assert call.args[0] == topic and call.kwargs["qos"] == 0 and not call.kwargs["retain"]
         payload = json.loads(call.args[1])
+        assert payload["type"] == "beacon.telemetry"
         assert payload["gateway_id"] == cfg.client.gateway_id and payload["site_id"] == cfg.client.site_id
         assert payload["data"] == rows
         assert f"PUBLISH configured | topic={topic}" in caplog.text
@@ -175,6 +178,7 @@ async def test_private_runtime(private, store):
     assert packets["telemetry"]["trace_id"] == packets["events"]["trace_id"]
     assert packets["responses"]["request_id"] == "unit"
     assert packets["events"]["data"]["action"] == "enter"
+    assert packets["events"]["data"]["rssi"] == packets["telemetry"]["data"][0]["rssi"]
 
 
 async def test_resume_and_exit(private, store):
@@ -184,7 +188,7 @@ async def test_resume_and_exit(private, store):
         await first.process([{"beacon_id": DEMO_BEACON, "filtered_rssi": -55}])
     second = Gateway(private, store, None)
     second.tracker.restore(await store.call(store.active_sessions), 100)
-    with patch("ble_tracker.application.monotonic", side_effect=[150, 175]):
+    with patch("ble_tracker.services.gateway.monotonic", side_effect=[150, 175]):
         await second.process([])
         await second.process([])
     assert not await store.call(store.active_sessions)

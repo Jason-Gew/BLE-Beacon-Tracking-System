@@ -4,10 +4,11 @@ import logging
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from ble_tracker.bluetooth import Sample, Window
 from ble_tracker.config import Logging
-from ble_tracker.context import get_trace_id, trace_id_context
-from ble_tracker.logging import DailyFiles, LogService, startup_banner
+from ble_tracker.models.scanning import Sample, Window
+from ble_tracker.services.bluetooth import log_summary
+from ble_tracker.services.logging import DailyFiles, LogService, startup_banner
+from ble_tracker.utils.context import get_trace_id, trace_id_context
 
 
 def test_startup_banner_prints_version():
@@ -43,9 +44,9 @@ def test_top_20_is_ranked_without_truncating_scan(tmp_path, capsys):
     rows = window.rows()
     service = LogService(Logging(), tmp_path, "unit")
     try:
-        window.log_summary(rows, 5000, 20)
-        window.log_summary(rows, 5000, 0)
-        window.log_summary([], 5000, 20)
+        log_summary(window, rows, 5000, 20)
+        log_summary(window, rows, 5000, 0)
+        log_summary(window, [], 5000, 20)
     finally:
         service.close()
     output = capsys.readouterr().err

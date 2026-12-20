@@ -16,8 +16,8 @@ from paho.mqtt.properties import Properties
 from paho.mqtt.reasoncodes import ReasonCode
 from paho.mqtt.subscribeoptions import SubscribeOptions
 
-from .config import Config
-from .context import generate_trace_id, get_trace_id, timestamp, trace_id_context
+from ..config import Config
+from ..utils.context import generate_trace_id, get_trace_id, timestamp, trace_id_context
 
 log = logging.getLogger(__name__)
 PUBLISH_QOS = {"telemetry": 0, "events": 1, "status": 1, "responses": 1}

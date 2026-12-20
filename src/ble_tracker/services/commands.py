@@ -2,20 +2,12 @@
 
 import json
 import re
-from dataclasses import asdict, dataclass
+from dataclasses import asdict
 from datetime import UTC, datetime
 
-from .config import ID_PATTERN, Policy
-from .context import generate_trace_id
-
-
-@dataclass(frozen=True)
-class Command:
-    name: str
-    request_id: str
-    trace_id: str
-    duration: int = 5
-    policy: Policy | None = None
+from ..config import ID_PATTERN, Policy
+from ..models.commands import Command
+from ..utils.context import generate_trace_id
 
 
 def _unique(pairs):

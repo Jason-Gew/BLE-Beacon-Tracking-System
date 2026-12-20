@@ -12,8 +12,8 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import TextIO
 
-from .config import Logging
-from .context import generate_trace_id, get_trace_id
+from ..config import Logging
+from ..utils.context import generate_trace_id, get_trace_id
 
 _NAME = re.compile(r"ble-tracker\.(\d{4}-\d{2}-\d{2})\.(\d+)\.jsonl")
 _SECRET = re.compile(r"""(?ix)
@@ -58,6 +58,9 @@ _FIELDS = (
     "event_id",
     "request_id",
     "session_id",
+    "exit_reason",
+    "short_return",
+    "estimated_duration_ms",
     "error_type",
     "attempt",
     "reason_code",
@@ -112,11 +115,12 @@ class ConsoleFormatter(logging.Formatter):
         lines = [
             message,
             f"  Top {len(top)} iBeacons by latest RSSI",
-            f"  {'#':>2}  {'UUID':36}  {'Major':>5}  {'Minor':>5}  {'RSSI (dBm)':>10}  {'Samples':>7}",
+            f"  {'#':>2}  {'UUID':36}  {'Major':>5}  {'Minor':>5}  {'RSSI (dBm)':>10}  {'Median':>6}  {'Samples':>7}",
         ]
         for rank, row in enumerate(top, 1):
             lines.append(
-                f"  {rank:2}  {row['uuid']}  {row['major']:5}  {row['minor']:5}  {row['rssi']:10}  {row['sample_count']:7}"
+                f"  {rank:2}  {row['uuid']}  {row['major']:5}  {row['minor']:5}  {row['rssi']:10}  "
+                f"{row['median_rssi']:6.1f}  {row['sample_count']:7}"
             )
         return "\n".join(lines)
 

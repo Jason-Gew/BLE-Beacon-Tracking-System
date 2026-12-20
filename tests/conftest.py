@@ -4,8 +4,8 @@ from pathlib import Path
 import pytest
 
 from ble_tracker.config import MQTT, TLS, Auth, Client, Config, Database, Logging, Policy
-from ble_tracker.context import generate_trace_id, trace_id_context
-from ble_tracker.database import Store
+from ble_tracker.services.database import Store
+from ble_tracker.utils.context import generate_trace_id, trace_id_context
 
 ROOT = Path(__file__).resolve().parents[1]
 

@@ -10,11 +10,11 @@ from time import monotonic
 
 import psutil
 
-from ble_tracker.application import Gateway
 from ble_tracker.config import Config, Database, Logging, load_config
-from ble_tracker.context import generate_trace_id, trace_id_context
-from ble_tracker.database import Store
-from ble_tracker.logging import LogService
+from ble_tracker.services.database import Store
+from ble_tracker.services.gateway import Gateway
+from ble_tracker.services.logging import LogService
+from ble_tracker.utils.context import generate_trace_id, trace_id_context
 
 
 class Probe(Gateway):

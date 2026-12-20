@@ -56,10 +56,31 @@ Windows uses WinRT. Linux needs BlueZ 5.55 or later and the system D-Bus. Enable
 
 - `bluetooth.source = "simulated"` emits demo beacons. Set `"ble"` to use the local adapter. `--source` overrides the value for the current run only.
 - `auto` mode scans continuously. Each window takes the median of up to 512 recent samples, then applies EMA smoothing. A window accepts at most 512 distinct identities.
-- Defaults: 5-second window, EMA coefficient `0.3`. Two consecutive windows at or above `-70 dBm` trigger enter. RSSI below `-78 dBm`, or 20 seconds without a valid sample, triggers leave. Calibrate thresholds for the install location and transmit power.
+- Both example configurations enable `tracking_strategy = "adaptive"`. Older TOML and saved SQLite policies without this field retain `fixed`, which uses EMA thresholds and one exit timeout. A saved policy takes precedence over TOML.
 - `command` mode pauses continuous tracking and scans on MQTT request. If the scanner fails, leave timers pause and retries back off from 1 to 60 seconds.
 - Device identity is the UUID, major, and minor tuple. iBeacon uses public advertisements, so the tuple does not prove who is transmitting.
-- Real scans accept every parseable iBeacon. The gateway registers a device on the first enter event. Commands can exclude devices by UUID. `--once` prints nearby iBeacon identifiers; protect that output.
+- By default the gateway accepts every parseable iBeacon and registers it on first entry. Other advertisements contribute only to window statistics. Address counts cannot identify people or reliably track unmodified phones and watches. Use dedicated tags with unique tuples. Protect the identifiers printed by `--once`.
+
+### Adaptive tracking
+
+To change an existing policy, add a fresh request ID and timestamp to this command.
+
+```json
+{
+  "command": "set_scan_policy",
+  "policy": {
+    "tracking_strategy": "adaptive",
+    "window_seconds": 5, "ema_alpha": 0.3, "ema_reset_windows": 2,
+    "enter_rssi": -70, "enter_windows": 2, "min_samples_per_window": 2,
+    "exit_rssi": -78, "weak_windows": 2,
+    "exit_timeout_seconds": 20, "missing_timeout_seconds": 30
+  }
+}
+```
+
+- Entry requires two consecutive medians of at least -70 dBm with two or more samples each. For slow tags, lower the minimum count to 1. Once inside, any median of at least -78 dBm renews presence. EMA tracks the trend and starts afresh after two missing windows.
+- Count from the last valid sample. After two consecutive weak windows the deadline is 20 seconds, even if the tag then goes silent. Otherwise allow 30 seconds. Alternating weak and missing windows never restart the timer. Each window checks recovery before expiry. Confirmation can lag by one window.
+- Adaptive policies require `window_seconds × weak_windows ≤ exit_timeout_seconds ≤ missing_timeout_seconds`. Failed windows and windows interrupted by a shared scanner restart pause tracking. A missing target still times out when other devices are visible.
 
 ## Connection and certificates
 
@@ -106,12 +127,18 @@ The default topic prefix is `ble/v3/{site_id}/{gateway_id}`. Every message is UT
 | commands | downlink | 1 | no | Control requests |
 | responses | uplink | 1 | no | Command results |
 
+### Live telemetry
+
+With the example configuration, subscribe to `ble/v3/test-region/gateway-001/telemetry`. In `auto` mode each completed scan window generates a `beacon.telemetry` message, every 5 seconds by default. The `data` array includes all observed iBeacons except excluded UUIDs, even before entry is confirmed. Empty windows produce `"data": []`.
+
+If no messages arrive, subscribe to `ble/v3/test-region/gateway-001/status` on the same broker and check the latest `online`, `mode` and `scanner_active` values. Keep the telemetry subscription open for at least one full window. Telemetry uses QoS 0 with no retention and a 30-second expiry. The `PUBLISH sent` log confirms only that the client sent the message. Manual `scan` results go to `responses`. The `--once` option prints results locally.
+
 ```json
 {
   "schema_version": 3,
   "trace_id": "1f76b620d4024c74892fb53d064017ea",
-  "gateway_id": "gw-001",
-  "site_id": "sh-office",
+  "gateway_id": "gateway-001",
+  "site_id": "test-region",
   "timestamp": "2026-12-19T13:30:01.126Z",
   "type": "beacon.telemetry",
   "data": [{
@@ -121,7 +148,9 @@ The default topic prefix is `ble/v3/{site_id}/{gateway_id}`. Every message is UT
     "minor": 512,
     "measured_power": -65,
     "rssi": -57,
+    "median_rssi": -58,
     "filtered_rssi": -58.4,
+    "present": true,
     "sample_count": 12
   }]
 }
@@ -182,13 +211,32 @@ Publish to `ble/v3/{site_id}/{gateway_id}/commands`. With the default config tha
 
 ## Data, logs, and recovery
 
-At `INFO`, startup lists the four publish topics and one subscribe topic. Each scan window writes one `scan.completed` record. The console lists up to 20 iBeacons by last RSSI. Set `[logging] scan_top_n` to `0` to keep counts only.
+At `INFO`, startup lists the four publish topics and one subscribe topic. Each window writes a `scan.completed` record with up to 20 iBeacons ranked by latest RSSI, including the median. Set `[logging] scan_top_n` to `0` to keep counts only. In automatic telemetry, `present` indicates an open session and `filtered_rssi` is the EMA. Manual scans and `--once` return the window median as the filtered value and leave tracking state unchanged.
 
 Startup upgrades SQLite with Alembic. A record is marked delivered only after a successful PUBACK. QoS 1 can produce duplicates; consumers should deduplicate on `event_id`.
 
-- Events include `session_id`, `event_id`, `action`, and `entered_at`. Leave events also include `exited_at`, `duration_ms`, and `interrupted`.
+- The `events` topic carries `beacon.event` messages. Each `data` object includes `session_id`, `event_id`, `action`, and `entered_at`. On `enter`, `data.rssi` is the last raw RSSI in dBm from the window that confirmed entry, matching the telemetry `rssi`. On `exit`, `data.rssi` is `null` and the event includes `exited_at`, `duration_ms`, and `interrupted`.
 - While offline, telemetry keeps only the latest window. Events retry in order. After the broker, topic prefix, site, gateway, or source changes, old events are not replayed to the new target. Check `pending_events` before switching.
 - Confirmed outbox records are kept for 7 days. Events and closed sessions are kept for 30 days by default. Unconfirmed events are retained until delivered.
+
+### Dwell reports and multi-gateway zones
+
+Back up SQLite before upgrading. Startup or `--migrate-only` applies `0002_presence`. The existing `duration_ms` spans confirmation of entry to confirmation of exit. The new `estimated_duration_ms` spans the first qualifying sample of the successful entry streak to the last valid sample. It excludes pauses and includes temporary gaps followed by recovery. Both are estimates of physical presence.
+
+Events include `first_detected_at`, `last_received_at`, `last_valid_seen_at`, and the dwell estimate. Exit events also carry `exit_reason` (`weak_signal` or `missing`). A confirmed re-entry within 30 seconds of the same tag's exit in the same gateway scope sets `short_return` on the new session. Both sessions remain distinct. The SQLite view for closed sessions prefers the estimate and falls back to the original duration for historical rows.
+
+```sql
+SELECT scope, beacon_id, entered_at, exited_at, dwell_ms, exit_reason, short_return, interrupted
+FROM session_report ORDER BY entered_at DESC;
+```
+
+For offline room estimates, synchronize the gateways' clocks and supply time-ordered automatic telemetry from one deployment as JSON Lines on stdin. For example, in PowerShell run
+
+```powershell
+Get-Content -Encoding utf8 telemetry.jsonl | uv run --locked python -m ble_tracker.zones --zone site/gw1=RoomA --zone site/gw2=RoomB
+```
+
+Within each UTC window (default 5 seconds), the tool compares the latest reports by site and tag. It uses the strongest EMA per zone among present tags with a median of at least -78 dBm. If the top two differ by less than 4 dB, it retains the previous zone if still within that margin, otherwise emits `null`. No valid evidence produces no estimate. Adjust `--window-seconds`, `--exit-rssi` and `--margin-db` for the site. Unmapped gateways use their IDs as zone names. The tool runs offline and leaves gateway events untouched.
 - Logs are written to `logs/ble-tracker.YYYY-MM-DD.NNNN.jsonl`. Cleanup keeps today and the previous 6 days by default. Logs, database rows, messages, and retries share `trace_id`.
 
 ## Migrate from 2.x

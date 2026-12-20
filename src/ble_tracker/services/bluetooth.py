@@ -3,11 +3,8 @@
 import asyncio
 import logging
 import struct
-from collections import defaultdict, deque
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
-from statistics import median
 from time import monotonic
 from typing import Any
 from uuid import UUID
@@ -16,16 +13,10 @@ from bleak import BleakScanner
 from bleak.backends.device import BLEDevice
 from bleak.backends.scanner import AdvertisementData
 
-from .config import DEMO_BEACON
+from ..config import DEMO_BEACON
+from ..models.scanning import Sample, Window
 
 log = logging.getLogger(__name__)
-
-
-@dataclass(frozen=True)
-class Sample:
-    beacon_id: str
-    measured_power: int
-    rssi: int
 
 
 def parse_ibeacon(manufacturer_data: dict[int, bytes], rssi: int) -> Sample | None:
@@ -36,59 +27,28 @@ def parse_ibeacon(manufacturer_data: dict[int, bytes], rssi: int) -> Sample | No
     return Sample(f"{UUID(bytes=raw_uuid)}:{major}:{minor}", power, rssi)
 
 
-class Window:
-    def __init__(self):
-        self.addresses: set[str] = set()
-        self.advertisements = 0
-        self.values: dict[str, deque[int]] = defaultdict(lambda: deque(maxlen=512))
-        self.last: dict[str, Sample] = {}
-
-    def add(self, sample: Sample):
-        if sample.beacon_id not in self.last and len(self.last) >= 512:
-            return
-        self.values[sample.beacon_id].append(sample.rssi)
-        self.last[sample.beacon_id] = sample
-
-    def rows(self) -> list[dict[str, Any]]:
-        rows = []
-        for key, sample in self.last.items():
-            uuid, major, minor = key.split(":")
-            rows.append(
-                {
-                    "beacon_id": key,
-                    "uuid": uuid,
-                    "major": int(major),
-                    "minor": int(minor),
-                    "measured_power": sample.measured_power,
-                    "rssi": sample.rssi,
-                    "filtered_rssi": float(median(self.values[key])),
-                    "sample_count": len(self.values[key]),
-                }
-            )
-        return rows
-
-    def log_summary(self, rows: list[dict[str, Any]], duration_ms: int, top_n: int):
-        if not log.isEnabledFor(logging.INFO):
-            return
-        # Snapshot only requested fields before the tracker updates the filtered values.
-        fields = ("uuid", "major", "minor", "rssi", "sample_count")
-        ranked = sorted(rows, key=lambda r: (-r["rssi"], r["beacon_id"]))[:top_n] if top_n else []
-        top = [{key: row[key] for key in fields} for row in ranked]
-        log.info(
-            "Scan completed | BLE devices=%d | advertisements=%d | iBeacons=%d | %d ms",
-            len(self.addresses),
-            self.advertisements,
-            len(rows),
-            duration_ms,
-            extra={
-                "event": "scan.completed",
-                "device_count": len(self.addresses),
-                "advertisement_count": self.advertisements,
-                "beacon_count": len(rows),
-                "duration_ms": duration_ms,
-                "top_beacons": top,
-            },
-        )
+def log_summary(window: Window, rows: list[dict[str, Any]], duration_ms: int, top_n: int):
+    if not log.isEnabledFor(logging.INFO):
+        return
+    # Snapshot only requested fields before the tracker updates the filtered values.
+    fields = ("uuid", "major", "minor", "rssi", "median_rssi", "sample_count")
+    ranked = sorted(rows, key=lambda r: (-r["rssi"], r["beacon_id"]))[:top_n] if top_n else []
+    top = [{key: row[key] for key in fields} for row in ranked]
+    log.info(
+        "Scan completed | BLE devices=%d | advertisements=%d | iBeacons=%d | %d ms",
+        len(window.addresses),
+        window.advertisements,
+        len(rows),
+        duration_ms,
+        extra={
+            "event": "scan.completed",
+            "device_count": len(window.addresses),
+            "advertisement_count": window.advertisements,
+            "beacon_count": len(rows),
+            "duration_ms": duration_ms,
+            "top_beacons": top,
+        },
+    )
 
 
 class Scanner:
@@ -96,6 +56,7 @@ class Scanner:
         self.simulated = simulated
         self.scan_top_n = scan_top_n
         self.excluded_uuids: frozenset[str] = frozenset()
+        self._generation = 0
         self.factory = factory
         self._lock = asyncio.Lock()
         self._users = 0
@@ -107,9 +68,8 @@ class Scanner:
     def set_exclusions(self, uuids: tuple[str, ...]):
         self.excluded_uuids = frozenset(uuids)
         for window in self._windows:
-            for key in list(window.last):
+            for key in list(window.values):
                 if key.partition(":")[0] in self.excluded_uuids:
-                    del window.last[key]
                     del window.values[key]
 
     def _discovered(self, device: BLEDevice, adv: AdvertisementData):
@@ -126,8 +86,8 @@ class Scanner:
     async def _simulate(self):
         n = 0
         while True:
-            # Generate one repeatable arrival and departure every 50 seconds.
-            if n % 100 < 48:
+            # Leave a 36 s gap for adaptive departure confirmation.
+            if n % 120 < 48:
                 self._receive("simulated", Sample(DEMO_BEACON, -65, -57 + n % 5))
             n += 1
             await asyncio.sleep(0.5)
@@ -140,6 +100,7 @@ class Scanner:
             async with asyncio.timeout(12):
                 await radio.start()
             self._radio = radio
+        self._generation += 1
         self.healthy = True
 
     async def _stop(self):
@@ -169,6 +130,7 @@ class Scanner:
 
     async def collect(self, seconds: float) -> list[dict[str, Any]]:
         async with self.lease():
+            generation = self._generation
             window = Window()
             self._windows.add(window)
             started = monotonic()
@@ -177,14 +139,18 @@ class Scanner:
             finally:
                 self._windows.remove(window)
             elapsed = round((monotonic() - started) * 1000)
+            if not self.healthy or generation != self._generation:
+                raise RuntimeError("Scanner interrupted during collection")
             if not self.simulated and not window.advertisements:
                 # A disconnected adapter may silently stop delivering advertisements.
                 # Verify a fresh start before interpreting an empty window as absence.
                 async with self._lock:
+                    if generation != self._generation:
+                        raise RuntimeError("Scanner restarted during collection")
                     await self._stop()
                     await self._start()
             if not self.healthy:
                 raise RuntimeError("Scanner unavailable")
             rows = window.rows()
-            window.log_summary(rows, elapsed, self.scan_top_n)
+            log_summary(window, rows, elapsed, self.scan_top_n)
             return rows

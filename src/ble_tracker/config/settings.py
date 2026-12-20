@@ -1,7 +1,6 @@
 """Strict, immutable TOML configuration. Credentials are read only by the MQTT client."""
 
 import re
-import tomllib
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, get_type_hints
@@ -37,6 +36,14 @@ class Policy:
     enter_windows: int = 2
     exit_timeout_seconds: int = 20
     excluded_uuids: tuple[str, ...] = ()
+    tracking_strategy: str = "fixed"
+    min_samples_per_window: int = 2
+    weak_windows: int = 2
+    missing_timeout_seconds: int = 30
+    ema_reset_windows: int = 2
+
+    def allows(self, beacon_id: str) -> bool:
+        return beacon_id.partition(":")[0] not in self.excluded_uuids
 
     @classmethod
     def from_runtime(cls, settings: dict[str, Any]) -> Policy:
@@ -59,6 +66,15 @@ class Policy:
             and -127 <= self.exit_rssi < self.enter_rssi <= 0
             and 1 <= self.enter_windows <= 20
             and self.window_seconds <= self.exit_timeout_seconds <= 3600
+            and self.tracking_strategy in ("fixed", "adaptive")
+            and 1 <= self.min_samples_per_window <= 512
+            and 1 <= self.weak_windows <= 20
+            and 1 <= self.ema_reset_windows <= 20
+            and 1 <= self.missing_timeout_seconds <= 3600
+            and (
+                self.tracking_strategy == "fixed"
+                or self.window_seconds * self.weak_windows <= self.exit_timeout_seconds <= self.missing_timeout_seconds
+            )
         ):
             raise ConfigError("Invalid scan policy in [bluetooth]. Check mode, window, RSSI thresholds and timeouts.")
 
@@ -208,40 +224,3 @@ class Config:
                 self.source,
             )
         )
-
-
-def load_config(path: Path, root: Path | None = None) -> Config:
-    path = path.resolve()
-    root = root or (path.parent.parent if path.parent.name == "config" else path.parent)
-    with path.open("rb") as stream:
-        try:
-            doc = tomllib.load(stream)
-        except tomllib.TOMLDecodeError as exc:
-            raise ConfigError(f"Invalid TOML at line {exc.lineno}, column {exc.colno}") from exc
-        except UnicodeDecodeError as exc:
-            raise ConfigError("TOML must be UTF-8 encoded") from exc
-    if "beacons" in doc:
-        raise ConfigError("Remove [[beacons]] from TOML. All iBeacons are scanned by default.")
-    if set(doc) - {"client", "bluetooth", "mqtt", "logging", "database"}:
-        raise ConfigError("Unknown configuration section")
-    bt = doc.get("bluetooth", {})
-    broker = doc.get("mqtt", {})
-    if not isinstance(bt, dict) or not isinstance(broker, dict):
-        raise ConfigError("Expected tables for [bluetooth] and [mqtt]")
-    if "excluded_uuids" in bt:
-        raise ConfigError("Set excluded_uuids via set_scan_policy only. Remove it from TOML.")
-    source = bt.pop("source", "simulated")
-    if source not in ("simulated", "ble"):
-        raise ConfigError('bluetooth.source must be "simulated" or "ble"')
-    broker["tls"] = checked(TLS, broker.get("tls", {}))
-    broker["auth"] = checked(Auth, broker.get("auth", {}))
-    broker["topics"] = checked(Topics, broker.get("topics", {}))
-    return Config(
-        root.resolve(),
-        checked(Client, doc.get("client", {})),
-        source,
-        checked(Policy, bt),
-        checked(Logging, doc.get("logging", {})),
-        checked(Database, doc.get("database", {})),
-        checked(MQTT, broker),
-    )
